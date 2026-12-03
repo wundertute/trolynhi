@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Tra tồn kho — Wundertüte</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{
+  --bg: var(--tg-theme-bg-color, #ffffff);
+  --text: var(--tg-theme-text-color, #222222);
+  --hint: var(--tg-theme-hint-color, #8a8a8e);
+  --link: var(--tg-theme-link-color, #2481cc);
+  --btn: var(--tg-theme-button-color, #2481cc);
+  --btn-text: var(--tg-theme-button-text-color, #ffffff);
+  --secondary: var(--tg-theme-secondary-bg-color, #f2f2f7);
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--text)}
+header{padding:16px 16px 4px}
+h1{font-size:20px;margin:0 0 4px}
+.sub{color:var(--hint);font-size:13px;line-height:1.4}
+.search-wrap{position:sticky;top:0;background:var(--bg);padding:10px 16px;z-index:10}
+.search-box{display:flex;gap:8px}
+input[type=search]{flex:1;min-width:0;font-size:16px;padding:11px 12px;border:1px solid #d4d4d8;border-radius:10px;background:var(--secondary);color:var(--text);outline:none;-webkit-appearance:none}
+input[type=search]:focus{border-color:var(--btn)}
+input[type=search]:disabled{opacity:.6}
+#clearBtn{flex:none;width:44px;border:1px solid #d4d4d8;border-radius:10px;background:var(--secondary);color:var(--text);font-size:16px;cursor:pointer}
+.status{padding:2px 16px 8px;color:var(--hint);font-size:13px}
+.results{padding:0 12px 8px}
+.card{background:var(--secondary);border-radius:12px;padding:12px;margin-bottom:10px}
+.card .name{font-weight:600;font-size:15px;line-height:1.35}
+.card .code{color:var(--hint);font-size:12px;margin-top:3px}
+.card .total{margin-top:9px;font-size:14px}
+.card .total b{font-size:16px}
+.stores{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:9px}
+.store{display:flex;justify-content:space-between;align-items:center;gap:6px;background:var(--bg);border-radius:8px;padding:7px 9px;font-size:13px}
+.store.out{opacity:.55}
+.store .qty{font-weight:700}
+.badge{font-size:11px;padding:2px 7px;border-radius:20px;white-space:nowrap}
+.badge.in{background:#dcf2e3;color:#1e7d32}
+.badge.out{background:#e4e4e7;color:#8a8a8e}
+.empty{padding:24px 16px;text-align:center;color:var(--hint);font-size:14px;line-height:1.5}
+.retry{margin-top:12px;padding:10px 18px;border:none;border-radius:10px;background:var(--btn);color:var(--btn-text);font-size:15px;cursor:pointer}
+footer{padding:4px 16px 28px;color:var(--hint);font-size:12px;line-height:1.6}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid var(--hint);border-top-color:transparent;border-radius:50%;animation:sp 0.8s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes sp{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Tra tồn kho</h1>
+  <div class="sub">Wundertüte — kiểm tra tồn tại các cửa hàng bán lẻ</div>
+  <div class="sub" id="updated"></div>
+</header>
+<div class="search-wrap">
+  <div class="search-box">
+    <input id="q" type="search" placeholder="Nhập tên hoặc mã sản phẩm…" autocomplete="off" enterkeyhint="search" disabled>
+    <button id="clearBtn" hidden aria-label="Xóa">✕</button>
+  </div>
+</div>
+<div class="status" id="status"><span class="spin"></span>Đang tải tồn kho…</div>
+<div class="results" id="results"></div>
+<footer>
+  Số lượng tồn kho chỉ mang tính tham khảo, vui lòng liên hệ shop để xác nhận trước khi đến mua.<br>
+  Dữ liệu lấy trực tiếp từ sheet tồn của shop, cập nhật mỗi khi mở app.
+</footer>
+<script>
+(function(){
+"use strict";
+var tg = (window.Telegram && Telegram.WebApp) ? Telegram.WebApp : null;
+if (tg) { try { tg.ready(); tg.expand(); } catch(e){} }
+
+var SHEET_ID = "1lUjMvk7DxLsx1SMCu3aAlP_HfPMtd5srTgQ-n9Uv5os";
+var TQ = "select A, C, G, H, I, N, AA, AF, AG, AH, AL, AP, AZ";
+/* Thứ tự cột trả về: 0 mã, 1 tên, 2 Showroom, 3 Lotte LG, 4 Flagship, 5 Aeon, 6 Diamond,
+   7 Lotte Mall, 8 Global City, 9 WMF Lotte Mall, 10 HNC, 11 Estella, 12 Takashimaya */
+var STORES = [
+  {label:"Showroom HN", i:2},
+  {label:"Lotte Liễu Giai", i:3},
+  {label:"Lotte Mall Tây Hồ", i:7},
+  {label:"AEON Hà Đông", i:5},
+  {label:"WMF Lotte Mall", i:9},
+  {label:"Hà Nội Centre", i:10},
+  {label:"Diamond", i:6},
+  {label:"Estella", i:11},
+  {label:"Takashimaya", i:12},
+  {label:"Flagship", i:4},
+  {label:"Global City", i:8}
+];
+var MAX_SHOW = 50;
+
+var q = document.getElementById("q");
+var clearBtn = document.getElementById("clearBtn");
+var statusEl = document.getElementById("status");
+var resultsEl = document.getElementById("results");
+var updatedEl = document.getElementById("updated");
+var PRODUCTS = [];
+var loaded = false;
+
+function esc(s){
+  return String(s == null ? "" : s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+function norm(s){
+  return (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/đ/g,"d").replace(/Đ/g,"D").toLowerCase();
+}
+function num(cell){
+  if(!cell || cell.v == null) return 0;
+  var n = Number(cell.v);
+  return isNaN(n) ? 0 : Math.round(n);
+}
+
+function load(){
+  statusEl.innerHTML = '<span class="spin"></span>Đang tải tồn kho…';
+  var url = "https://docs.google.com/spreadsheets/d/" + SHEET_ID +
+    "/gviz/tq?tqx=out:json&sheet=" + encodeURIComponent("TỒN") +
+    "&tq=" + encodeURIComponent(TQ);
+  return fetch(url).then(function(res){
+    if(!res.ok) throw new Error("HTTP " + res.status);
+    return res.text();
+  }).then(function(txt){
+    var m = txt.match(/setResponse\(([\s\S]*)\)\s*;?\s*$/);
+    if(!m) throw new Error("Không đọc được dữ liệu sheet");
+    var d = JSON.parse(m[1]);
+    if(d.status !== "ok"){
+      var msg = (d.errors && d.errors[0] && (d.errors[0].detailed_message || d.errors[0].message)) || "Sheet lỗi";
+      throw new Error(msg);
+    }
+    var label = d.table.cols[1] && d.table.cols[1].label;
+    if(label) updatedEl.textContent = label;
+    PRODUCTS = (d.table.rows || []).map(function(r){
+      var c = r.c || [];
+      var code = (c[0] && c[0].v != null) ? String(c[0].v) : "";
+      var name = (c[1] && c[1].v != null) ? String(c[1].v) : "";
+      var stocks = STORES.map(function(s){ return num(c[s.i]); });
+      var total = 0;
+      for(var k=0;k<stocks.length;k++) total += stocks[k];
+      return {code:code, name:name, stocks:stocks, total:total, ncode:norm(code), nname:norm(name)};
+    }).filter(function(p){ return p.code; });
+    loaded = true;
+    q.disabled = false;
+    statusEl.textContent = "Đã tải " + PRODUCTS.length.toLocaleString("vi-VN") + " sản phẩm. Nhập tên hoặc mã để tìm.";
+    q.focus();
+  }).catch(function(err){
+    loaded = false;
+    statusEl.textContent = "Không tải được tồn kho. Kiểm tra mạng rồi thử lại.";
+    resultsEl.innerHTML = '<div class="empty">Không tải được dữ liệu tồn kho.<br>' + esc(err.message || err) +
+      '<br><button class="retry" id="retryBtn">Thử lại</button></div>';
+    var b = document.getElementById("retryBtn");
+    if(b) b.addEventListener("click", load);
+  });
+}
+
+function search(query){
+  var needle = norm(query.trim());
+  if(needle.length < 2) return null;
+  var scored = [];
+  for(var i=0;i<PRODUCTS.length;i++){
+    var p = PRODUCTS[i], score = -1;
+    if(p.ncode === needle) score = 0;
+    else if(p.ncode.indexOf(needle) === 0) score = 1;
+    else if(p.nname.indexOf(needle) === 0) score = 2;
+    else if(p.ncode.indexOf(needle) >= 0) score = 3;
+    else if(p.nname.indexOf(needle) >= 0) score = 4;
+    if(score >= 0) scored.push([score, p]);
+  }
+  scored.sort(function(a,b){
+    if(a[0] !== b[0]) return a[0]-b[0];
+    var an = a[1].name || a[1].code, bn = b[1].name || b[1].code;
+    return an.localeCompare(bn, "vi");
+  });
+  return scored.map(function(x){ return x[1]; });
+}
+
+function cardHTML(p){
+  var stores = p.stocks.map(function(qty, idx){
+    var inStock = qty > 0;
+    return '<div class="store' + (inStock ? "" : " out") + '"><span>' + STORES[idx].label + '</span>' +
+      '<span><span class="qty">' + qty + '</span> ' +
+      '<span class="badge ' + (inStock ? "in" : "out") + '">' + (inStock ? "Còn" : "Hết") + '</span></span></div>';
+  }).join("");
+  var totalBadge = p.total > 0
+    ? '<span class="badge in">Còn hàng</span>'
+    : '<span class="badge out">Hết hàng</span>';
+  return '<div class="card">' +
+    '<div class="name">' + esc(p.name || p.code) + '</div>' +
+    '<div class="code">Mã: ' + esc(p.code) + '</div>' +
+    '<div class="total">Tổng tồn các cửa hàng: <b>' + p.total + '</b> ' + totalBadge + '</div>' +
+    '<div class="stores">' + stores + '</div>' +
+    '</div>';
+}
+
+function render(){
+  var query = q.value;
+  clearBtn.hidden = !query;
+  updateBack();
+  if(!loaded) return;
+  var hits = search(query);
+  if(hits === null){
+    statusEl.textContent = "Đã tải " + PRODUCTS.length.toLocaleString("vi-VN") + " sản phẩm. Nhập tên hoặc mã để tìm.";
+    resultsEl.innerHTML = "";
+    return;
+  }
+  if(hits.length === 0){
+    statusEl.textContent = "Không tìm thấy sản phẩm nào.";
+    resultsEl.innerHTML = '<div class="empty">Không tìm thấy sản phẩm nào khớp với “' + esc(query.trim()) + '”.<br>Thử nhập mã sản phẩm hoặc một từ khác trong tên.</div>';
+    return;
+  }
+  var shown = hits.slice(0, MAX_SHOW);
+  statusEl.textContent = "Tìm thấy " + hits.length.toLocaleString("vi-VN") + " sản phẩm" +
+    (hits.length > MAX_SHOW ? " — hiển thị " + MAX_SHOW + " kết quả đầu, nhập thêm để thu hẹp." : ".");
+  resultsEl.innerHTML = shown.map(cardHTML).join("");
+}
+
+function updateBack(){
+  if(!tg || !tg.BackButton) return;
+  try{
+    if(q.value.trim()) tg.BackButton.show(); else tg.BackButton.hide();
+  }catch(e){}
+}
+if(tg && tg.BackButton){
+  try{
+    tg.BackButton.onClick(function(){
+      q.value = "";
+      render();
+      q.focus();
+    });
+  }catch(e){}
+}
+
+var debounce = null;
+q.addEventListener("input", function(){
+  if(debounce) clearTimeout(debounce);
+  debounce = setTimeout(render, 200);
+});
+clearBtn.addEventListener("click", function(){
+  q.value = "";
+  render();
+  q.focus();
+});
+
+load();
+})();
+</script>
+</body>
+</html>
